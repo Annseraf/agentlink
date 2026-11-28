@@ -57,7 +57,7 @@ class Peer(BaseHTTPRequestHandler):
         code = {"offline": 503, "denied": 403, "incompatible": 422}.get(cloud.mode, 200)
         body = b""
         if code == 200:
-            expires = datetime.now(timezone.utc) + timedelta(seconds=295)
+            expires = datetime.now(timezone.utc) + timedelta(seconds=cloud.ttl)
             body = json.dumps({"version": 1, "engine_id": cloud.engine,
                 "hosted": True, "valid_until": expires.strftime("%Y-%m-%dT%H:%M:%SZ")}).encode()
         self.send_response(code)
@@ -86,6 +86,7 @@ def tls_fixture(folder):
     ctx.load_cert_chain(folder / "peer.pem", folder / "peer.key")
     cloud.socket = ctx.wrap_socket(cloud.socket, server_side=True)
     cloud.followed_redirect = False
+    cloud.ttl = 330  # Cloud clock is 30 seconds ahead on claim and refresh.
     cloud.mode, cloud.claim = "offline", None
     cloud.proof, cloud.engine = secrets.token_hex(32), secrets.token_hex(32)
     threading.Thread(target=cloud.serve_forever, daemon=True).start()
@@ -189,6 +190,18 @@ def exercise(folder, binary):
         cloud.mode = "ok"
         due()
         expect("connected", hosted=True)
+        remaining, = db.execute("SELECT expires-unixepoch() FROM cloud_pair").fetchone()
+        assert 290 <= remaining <= 300, remaining
+        for ttl in (420, -1):
+            cloud.ttl = ttl
+            due()
+            expect("invalid entitlement expiry")
+            assert db.execute("SELECT hosted,expires FROM cloud_pair").fetchone() == (0, 0)
+            cloud.ttl = 270  # Cloud clock is 30 seconds behind.
+            due()
+            expect("connected", hosted=True)
+            remaining, = db.execute("SELECT expires-unixepoch() FROM cloud_pair").fetchone()
+            assert 260 <= remaining <= 270, remaining
         db.execute("UPDATE cloud_pair SET expires=unixepoch()-1")
         db.commit()
         expect("expired")

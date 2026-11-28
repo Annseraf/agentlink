@@ -330,10 +330,12 @@ fn save_result(db: &mut Connection, work: Work, update: Update) -> iam::Result<(
     };
     let state = match update {
         Update::Valid(entitlement) => {
+            // Cloud v1 issues five-minute leases. Allow a clock up to one minute
+            // ahead without granting more than five minutes from local receipt.
             let until: Option<i64> = tx
                 .query_row(
-                    "SELECT unixepoch(?1) WHERE ?1 GLOB '????-??-??T??:??:??*Z'
-                 AND unixepoch(?1)>unixepoch() AND unixepoch(?1)<=unixepoch()+300",
+                    "SELECT MIN(unixepoch(?1), unixepoch()+300) WHERE ?1 GLOB '????-??-??T??:??:??*Z'
+                 AND unixepoch(?1)>unixepoch() AND unixepoch(?1)<=unixepoch()+360",
                     [entitlement.valid_until],
                     |row| row.get(0),
                 )
